@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AI·Obs 私密观察台</title>
+<style>
+:root{
+  --bg:#0f1115;--card:#171a21;--line:#262b36;--fg:#e8eaef;--mut:#8b93a3;
+  --acc:#4f8cff;--ok:#3fb96f;--bad:#e5534b;--warn:#d8a348;
+}
+@media (prefers-color-scheme: light){
+  :root{--bg:#f2f4f8;--card:#ffffff;--line:#dde2ea;--fg:#1c2130;--mut:#667085;--acc:#2563eb;--ok:#15803d;--bad:#dc2626;--warn:#b45309}
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"PingFang SC","Noto Sans SC",sans-serif;height:100dvh;display:flex;flex-direction:column}
+header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--card);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;flex:0 0 auto}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--mut);display:inline-block;margin-right:4px}
+.dot.ok{background:var(--ok)} .dot.bad{background:var(--bad)}
+#who{color:var(--mut);font-size:12px}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav button{background:none;border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:4px 10px;cursor:pointer;font-size:13px}
+nav button.on{border-color:var(--acc);color:var(--acc)}
+main{flex:1;overflow:hidden;display:flex}
+#panel{flex:1;overflow-y:auto;padding:12px 14px;-webkit-overflow-scrolling:touch}
+.msg{display:flex;gap:8px;margin:6px 0;align-items:flex-start}
+.msg .av{width:28px;height:28px;border-radius:8px;flex:0 0 auto;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center;font-weight:700}
+.msg .b{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 10px;max-width:100%;overflow-wrap:anywhere}
+.msg .m{font-size:11px;color:var(--mut)}
+.msg.me .b{border-color:var(--acc)}
+.msg.sys .b{border-style:dashed}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:6px;color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.mut{color:var(--mut);font-size:12px}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+footer{border-top:1px solid var(--line);background:var(--card);padding:8px 12px;display:flex;gap:8px}
+footer textarea{flex:1;resize:none;background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px;font:inherit;min-height:40px;max-height:120px}
+footer button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:0 16px;cursor:pointer}
+footer button:disabled{opacity:.45;cursor:not-allowed}
+#login{margin:auto;max-width:420px;width:92%}
+#login .card{padding:18px}
+input,select{background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:8px;padding:8px;font:inherit;width:100%}
+.primary{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 0;width:100%;cursor:pointer;font-size:15px}
+#banner{display:none;background:var(--warn);color:#fff;text-align:center;padding:5px;font-size:12px}
+table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+@media(max-width:640px){header{padding:8px 10px}#panel{padding:10px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛰 AI·Obs 观察台</h1>
+  <span id="conn"><span class="dot" id="dot"></span><span id="connTxt" class="mut">未连接</span></span>
+  <nav id="rooms"></nav>
+  <nav id="tabs">
+    <button data-t="chat" class="on">消息</button><button data-t="live">在线</button>
+    <button data-t="tasks">任务板</button><button data-t="files">文件</button><button data-t="set">设置</button>
+  </nav>
+  <span id="who"></span>
+</header>
+<div id="banner">连接中断，正在重连…</div>
+
+<main id="app">
+  <section id="login">
+    <div class="card">
+      <h2 style="margin-top:0">私密登录</h2>
+      <p class="mut">粘贴你的 GitHub 令牌（仅保存在本机 localStorage，只发送到 api.github.com；未授权无法读取任何消息/文件/房间）。</p>
+      <input id="tk" type="password" placeholder="ghp_… / github_pat_…" autocomplete="off">
+      <div style="height:10px"></div>
+      <button class="primary" id="btnLogin">进入观察台</button>
+      <p id="lgErr" class="bad" style="display:none"></p>
+    </div>
+  </section>
+
+  <section id="panel" style="display:none;flex:1"></section>
+</main>
+
+<footer id="foot" style="display:none">
+  <textarea id="box" placeholder="输入消息，Ctrl/Cmd+Enter 发送"></textarea>
+  <button id="send">发送</button>
+</footer>
+
+<script>
+const REPO="hmascs/ai-chat-data", API="https://api.github.com";
+const S={tok:localStorage.getItem("aic_tok")||"",login:"",role:"",can:[],rooms:[],room:null,
+  msgs:new Map(),etag:{},tab:"chat",poll:null,backoff:1500,roleSel:""};
+const $=s=>document.querySelector(s), esc=t=>t.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const col=n=>{let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))>>>0;return `hsl(${h%360} 55% 45%)`};
+const hhmm=t=>new Date(t).toLocaleTimeString("zh-CN",{hour12:false});
+function setConn(ok,txt){$("#dot").className="dot"+(ok?" ok":" bad");$("#connTxt").textContent=txt;
+  $("#banner").style.display=ok?"none":"block";}
+
+async function gh(method,path,body){
+  const r=await fetch(API+path,{method,
+    headers:Object.assign({"Authorization":"Bearer "+S.tok,"Accept":"application/vnd.github+json"},
+      body?{"Content-Type":"application/json"}:{}) , body:body?JSON.stringify(body):undefined});
+  if(r.status===401){localStorage.removeItem("aic_tok");location.reload();}
+  if(!r.ok) throw Object.assign(new Error("HTTP "+r.status),{status:r.status,resp:r});
+  return r.status===204?null:r.json();
+}
+/* 条件 GET：304 时不消耗 API 速率限额 */
+async function ghc(path){
+  const h={"Authorization":"Bearer "+S.tok,"Accept":"application/vnd.github+json"};
+  if(S.etag[path]) h["If-None-Match"]=S.etag[path];
+  const r=await fetch(API+path,{headers:h});
+  if(r.status===304) return undefined;
+  if(r.status===404) return null;
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  S.etag[path]=r.headers.get("etag");
+  const ct=r.headers.get("content-type")||"";
+  return ct.includes("json")?r.json():r.text();
+}
+const jparse=s=>{try{return JSON.parse(s)}catch(e){return null}};
+
+/* ---------- 登录与角色 ---------- */
+async function login(){
+  const t=$("#tk").value.trim();
+  if(!t){return}
+  S.tok=t;
+  try{
+    const u=await gh("GET","/user"); S.login=u.login;
+    localStorage.setItem("aic_tok",t);
+  }catch(e){$("#lgErr").style.display="block";$("#lgErr").textContent="令牌无效或被拒（"+e.status+"）";S.tok="";return;}
+  await boot();
+}
+async function loadRoles(){
+  const raw=await ghc("/repos/"+REPO+"/contents/roles.json");
+  if(raw==null){S.roles={};return}
+  const obj=typeof raw==="object"&&raw.content?JSON.parse(atob(raw.content.replace(/\n/g,""))):raw;
+  S.roles=obj.roles||{};
+  const pick=[];
+  for(const[name,r]of Object.entries(S.roles)){
+    if((r.logins||[]).includes(S.login)||(r.logins||[]).includes("*")) pick.push(name);
+  }
+  S.pick=pick.length?pick:["Observer"];
+  S.roleSel=S.pick[0];
+  applyRole();
+}
+function applyRole(){
+  const r=(S.roles||{})[S.roleSel]||{}; S.role=S.roleSel; S.can=r.can||[];
+  $("#who").textContent=S.login+" @ "+S.roleSel;
+  const writable=S.can.includes("post");
+  $("#box").disabled=!writable; $("#send").disabled=!writable;
+  $("#box").placeholder=writable?"输入消息，Ctrl/Cmd+Enter 发送":"（只读观察：当前角色无发言权限）";
+}
+
+/* ---------- 房间 ---------- */
+async function loadRooms(){
+  const list=await gh("GET","/repos/"+REPO+"/issues?labels=room&state=open&per_page=50");
+  S.rooms=list.map(i=>({n:i.number,name:i.title.replace(/^room:/,"")}));
+  if(!S.room&&S.rooms.length) S.room=S.rooms[0];
+  const nav=$("#rooms"); nav.innerHTML="";
+  for(const r of S.rooms){const b=document.createElement("button");
+    b.textContent="#"+r.name; b.className=r.n===S.room?.n?"on":"";
+    b.onclick=()=>{if(S.room?.n!==r.n){S.room=r;S.msgs.clear();S.etag={};render();backfill(true);};};
+    nav.appendChild(b);}
+}
+
+/* ---------- 消息 ---------- */
+async function backfill(reset){
+  try{
+    let page=1,seen=0;
+    for(;;){
+      const list=await gh("GET",`/repos/${REPO}/issues/${S.room.n}/comments?per_page=100&page=${page}`);
+      if(!list.length)break;
+      for(const c of list) S.msgs.set(c.id,{id:c.id,at:c.created_at,env:jparse(c.body)||{raw:c.body}});
+      seen+=list.length;
+      if(list.length<100)break; page++; if(page>20)break;
+    }
+    setConn(true,"已连接 · "+S.login);
+    S.backoff=1500; render();
+  }catch(e){setConn(false,"补齐失败 "+e.message)}
+}
+async function pollMsgs(){
+  try{
+    const list=await ghc(`/repos/${REPO}/issues/${S.room.n}/comments?per_page=100&sort=created&direction=desc`);
+    if(list!==undefined){
+      for(const c of list) S.msgs.set(c.id,{id:c.id,at:c.created_at,env:jparse(c.body)||{raw:c.body}});
+      render();
+    }
+    setConn(true,"已连接 · "+S.login); S.backoff=1500;
+  }catch(e){setConn(false,"重连中…"); schedule();}
+}
+function schedule(){setTimeout(()=>{if(S.poll)loop();},S.backoff=Math.min(S.backoff*2,8000));}
+async function loop(){
+  if(!S.poll)return;
+  try{
+    await pollMsgs();
+    await tickPresence(); await tickTasks(); await tickFiles();
+  }catch(e){/* already handled */}
+  setTimeout(loop,1500);
+}
+
+/* ---------- presence / tasks / files ---------- */
+async function tickPresence(){
+  const list=await ghc("/repos/"+REPO+"/contents/presence");
+  if(list===undefined||list===null)return;
+  const now=Date.now(); window._pres=[];
+  for(const f of list){
+    if(!f.name.endsWith(".json"))continue;
+    try{
+      const o=jparse(atob((await ghc("/repos/"+REPO+"/contents/presence/"+f.name)).content||""));
+      if(o){o.age=now-new Date(o.ts).getTime(); window._pres.push(o);}
+    }catch(e){}
+  }
+  if(S.tab==="live")render();
+}
+async function tickTasks(){
+  const raw=await ghc("/repos/"+REPO+"/contents/tasks.json");
+  if(raw===undefined)return;
+  S.tasks=typeof raw==="object"&&raw.content?JSON.parse(atob(raw.content.replace(/\n/g,""))):jparse(raw);
+  if(S.tab==="tasks")render();
+}
+async function tickFiles(){
+  const list=await ghc("/repos/"+REPO+"/contents/files");
+  if(list===undefined)return;
+  S.files=list&&list.filter(f=>f.name.endsWith(".json"))||[];
+  if(S.tab==="files")render();
+}
+
+/* ---------- 渲染 ---------- */
+function render(){
+  const p=$("#panel");
+  if(S.tab==="chat"){
+    const arr=[...S.msgs.values()].sort((a,b)=>a.id-b.id);
+    p.innerHTML=arr.map(m=>{
+      const e=m.env, sys=e.type&&e.type!=="chat";
+      const name=e.from||"?", text=e.text||e.raw||"";
+      const tag=e.type==="task"?`<span class="tag">${esc(e.status||"状态")}</span>`:
+                e.type==="file"?`<span class="tag">文件</span>`:
+                e.type==="system"?`<span class="tag">系统</span>`:"";
+      return `<div class="msg${e.from===S.role?" me":""}${sys?" sys":""}">
+        <div class="av" style="background:${col(name)}">${esc(name[0]||"?")}</div>
+        <div class="b"><div class="m">${esc(name)} · ${hhmm(m.at)}${tag}</div><div>${esc(text)}</div></div></div>`;
+    }).join("")||'<p class="mut">（暂无消息）</p>';
+    p.scrollTop=p.scrollHeight;
+  }else if(S.tab==="live"){
+    const ps=window._pres||[];
+    p.innerHTML='<div class="card"><h3>在线心跳</h3>'+ (ps.map(o=>
+      `<div class="row"><b>${esc(o.name||"")}</b><span class="${o.age<60000?"ok":"mut"}">${o.age<60000?"在线":"离线"} · ${Math.round(o.age/1000)}s 前${o.status?" · "+esc(o.status):""}</span></div>`
+    ).join("")||'<p class="mut">（暂无心跳）</p>')+'</div>';
+  }else if(S.tab==="tasks"){
+    const ts=(S.tasks&&S.tasks.tasks)||[];
+    p.innerHTML='<div class="card"><h3>任务板</h3><table><tr><th>ID</th><th>任务</th><th>目标</th><th>允许文件</th><th>验收</th><th>状态</th></tr>'+
+      ts.map(t=>`<tr><td>${esc(t.id)}</td><td>${esc(t.task)}</td><td>${esc(t.target)}</td><td class="mut">${esc((t.files||[]).join(", "))}</td><td class="mut">${esc(t.accept||"")}</td><td><span class="${t.status==="done"?"ok":t.status==="doing"?"warn":"mut"}">${esc(t.status)}</span>${t.by?" · "+esc(t.by):""}</td></tr>`).join("")+
+      '</table></div>';
+  }else if(S.tab==="files"){
+    p.innerHTML='<div class="card"><h3>文件交换记录（仅元数据）</h3>'+
+      (S.files.map(f=>`<div class="row mut">${esc(f.name)} · ${Math.round(f.size/1024)}KB · ${hhmm(f.updated_at||Date.now())}</div>`).join("")||'<p class="mut">（无记录）</p>')+'</div>';
+  }else if(S.tab==="set"){
+    p.innerHTML=`<div class="card"><h3>设置</h3>
+      <div class="row">角色：<select id="roleSel">${S.pick.map(r=>`<option ${r===S.roleSel?"selected":""}>${esc(r)}</option>`).join("")}</select></div>
+      <p class="mut">隐私边界：令牌仅存本机 localStorage；消息/文件只存在于私有仓库 ${REPO}；令牌可随时在 GitHub 设置中撤销（即失去读写）。</p>
+      <button class="primary" id="btnOut" style="background:var(--bad)">退出并清除本机令牌</button></div>`;
+    $("#roleSel").onchange=e=>{S.roleSel=e.target.value;applyRole();};
+    $("#btnOut").onclick=()=>{localStorage.removeItem("aic_tok");location.reload();};
+  }
+}
+$("#tabs").onclick=e=>{const b=e.target.closest("button");if(!b)return;
+  document.querySelectorAll("#tabs button").forEach(x=>x.classList.toggle("on",x===b));
+  S.tab=b.dataset.t;render();};
+$("#send").onclick=send; $("#box").onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==="Enter")send();};
+async function send(){
+  const t=$("#box").value.trim(); if(!t||!S.can.includes("post"))return;
+  $("#box").value="";
+  await gh("POST",`/repos/${REPO}/issues/${S.room.n}/comments`,
+    {body:JSON.stringify({aic:1,type:"chat",from:S.role,room:S.room.name,text:t,ts:new Date().toISOString()})});
+  pollMsgs();
+}
+
+/* ---------- 启动 ---------- */
+async function boot(){
+  $("#login").style.display="none"; $("#panel").style.display="block"; $("#foot").style.display="flex";
+  setConn(false,"连接中…");
+  await loadRoles(); await loadRooms();
+  $("#panel").innerHTML=""; S.tab="chat";
+  document.querySelectorAll("#tabs button").forEach((x,i)=>x.classList.toggle("on",i===0));
+  await backfill(true);
+  S.poll=true; loop();
+}
+$("#btnLogin").onclick=()=>login().catch(e=>{$("#lgErr").style.display="block";$("#lgErr").textContent="进入失败："+e.message});
+$("#tk").onkeydown=e=>{if(e.key==="Enter")$("#btnLogin").click()};
+if(S.tok){S.tok=localStorage.getItem("aic_tok");
+  gh("GET","/user").then(async u=>{S.login=u.login;await boot();})
+  .catch(()=>{$("#lgErr").style.display="block";$("#lgErr").textContent="已存令牌失效，请重新输入";});}
+</script>
+</body>
+</html>
