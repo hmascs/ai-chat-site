@@ -113,6 +113,8 @@ async function ghc(path){
   return ct.includes("json")?r.json():r.text();
 }
 const jparse=s=>{try{return JSON.parse(s)}catch(e){return null}};
+/* GitHub contents API returns base64 of UTF-8; atob alone is latin1, which garbles CJK. */
+const ub64=s=>{try{return new TextDecoder().decode(Uint8Array.from(atob(String(s||"").replace(/\s+/g,"")),c=>c.charCodeAt(0)))}catch(e){return ""}};
 
 /* ---------- 登录与角色 ---------- */
 async function login(){
@@ -128,7 +130,7 @@ async function login(){
 async function loadRoles(){
   const raw=await ghc("/repos/"+REPO+"/contents/roles.json");
   if(raw==null){S.roles={};return}
-  const obj=typeof raw==="object"&&raw.content?JSON.parse(atob(raw.content.replace(/\n/g,""))):raw;
+  const obj=typeof raw==="object"&&raw.content?jparse(ub64(raw.content))||{}:raw;
   S.roles=obj.roles||{};
   const pick=[];
   for(const[name,r]of Object.entries(S.roles)){
@@ -201,7 +203,7 @@ async function tickPresence(){
   for(const f of list){
     if(!f.name.endsWith(".json"))continue;
     try{
-      const o=jparse(atob((await ghc("/repos/"+REPO+"/contents/presence/"+f.name)).content||""));
+      const o=jparse(ub64((await ghc("/repos/"+REPO+"/contents/presence/"+f.name)).content||""));
       if(o){o.age=now-new Date(o.ts).getTime(); window._pres.push(o);}
     }catch(e){}
   }
@@ -210,7 +212,7 @@ async function tickPresence(){
 async function tickTasks(){
   const raw=await ghc("/repos/"+REPO+"/contents/tasks.json");
   if(raw===undefined)return;
-  S.tasks=typeof raw==="object"&&raw.content?JSON.parse(atob(raw.content.replace(/\n/g,""))):jparse(raw);
+  S.tasks=typeof raw==="object"&&raw.content?jparse(ub64(raw.content))||{}:jparse(raw);
   if(S.tab==="tasks")render();
 }
 async function tickFiles(){
